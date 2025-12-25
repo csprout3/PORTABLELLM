@@ -1,0 +1,858 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Cohort AI</title>
+    <script src="lib/pdfjs/pdf.min.js"></script>
+    <script src="lib/marked.min.js"></script>
+    <script src="rag.js"></script>
+    <script src="storage.js"></script>
+    <script src="conversation-manager.js"></script>
+    <script src="context-engine.js"></script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        
+        :root {
+            --bg-color: #fafafa;
+            --card-bg: #ffffff;
+            --text-primary: #1a1a1a;
+            --text-secondary: #666666;
+            --user-bubble: #f3f4f6;
+            --input-shadow: 0 8px 30px rgba(0,0,0,0.08);
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+            background: var(--bg-color);
+            color: var(--text-primary);
+            height: 100vh;
+            display: flex;
+            overflow: hidden;
+        }
+        
+        .main-layout {
+            display: flex;
+            flex: 1;
+            overflow: hidden;
+        }
+        
+        .content-wrapper {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+
+        /* --- Sidebar --- */
+        .sidebar {
+            width: 260px;
+            background: var(--card-bg);
+            border-right: 1px solid #e5e5e5;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            transition: margin-left 0.3s ease;
+        }
+        
+        .sidebar.collapsed {
+            margin-left: -260px;
+        }
+        
+        .sidebar-header {
+            padding: 16px;
+            border-bottom: 1px solid #e5e5e5;
+        }
+        
+        .new-chat-btn {
+            width: 100%;
+            padding: 12px 16px;
+            background: #010002;
+            color: white;
+            border: none;
+            border-radius: 8px;
+            font-size: 14px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: transform 0.2s;
+        }
+        
+        .new-chat-btn:hover {
+            transform: scale(1.02);
+        }
+        
+        .sidebar-search {
+            padding: 12px 16px;
+            border-bottom: 1px solid #e5e5e5;
+        }
+        
+        .search-input {
+            width: 100%;
+            padding: 8px 12px;
+            border: 1px solid #e5e5e5;
+            border-radius: 6px;
+            font-size: 13px;
+            outline: none;
+        }
+        
+        .search-input:focus {
+            border-color: #667eea;
+        }
+        
+        .conversations-list {
+            flex: 1;
+            overflow-y: auto;
+            padding: 8px;
+        }
+        
+        .conversation-item {
+            padding: 12px;
+            margin-bottom: 4px;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: background 0.2s;
+        }
+        
+        .conversation-item:hover {
+            background: var(--user-bubble);
+        }
+        
+        .conversation-item.active {
+            background: #e8eaf6;
+        }
+        
+        .conversation-title {
+            font-size: 14px;
+            font-weight: 500;
+            margin-bottom: 4px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        
+        .conversation-meta {
+            font-size: 11px;
+            color: var(--text-secondary);
+            display: flex;
+            gap: 8px;
+            align-items: center;
+        }
+        
+        .date-group {
+            padding: 8px 12px 4px;
+            font-size: 11px;
+            font-weight: 600;
+            color: var(--text-secondary);
+            text-transform: uppercase;
+        }
+        
+        .conversation-actions {
+            display: none;
+            gap: 4px;
+            margin-left: auto;
+        }
+        
+        .conversation-item:hover .conversation-actions {
+            display: flex;
+        }
+        
+        .action-btn {
+            padding: 4px;
+            background: transparent;
+            border: none;
+            cursor: pointer;
+            opacity: 0.6;
+            border-radius: 4px;
+        }
+        
+        .action-btn:hover {
+            opacity: 1;
+            background: rgba(0,0,0,0.05);
+        }
+
+        /* --- Header --- */
+        .header {
+            height: 60px;
+            background: var(--card-bg);
+            border-bottom: 1px solid #e5e5e5;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 0 24px;
+            z-index: 10;
+        }
+
+        .header-left {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+        
+        .sidebar-toggle {
+            background: none;
+            border: none;
+            font-size: 20px;
+            cursor: pointer;
+            padding: 8px;
+            border-radius: 6px;
+            transition: background 0.2s;
+        }
+        
+        .sidebar-toggle:hover {
+            background: var(--user-bubble);
+        }
+        
+        .storage-status {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            padding: 4px 10px;
+            background: var(--user-bubble);
+            border-radius: 6px;
+            font-size: 12px;
+            color: var(--text-secondary);
+        }
+        
+        .storage-status.connected {
+            background: #e8f5e9;
+            color: #2e7d32;
+        }
+        
+        .storage-status .status-dot {
+            width: 6px;
+            height: 6px;
+            border-radius: 50%;
+            background: #999;
+        }
+        
+        .storage-status.connected .status-dot {
+            background: #4caf50;
+        }
+
+        .model-selector {
+            display: flex; align-items: center; gap: 6px; padding: 6px 10px; background: #f8f8f8;
+            border-radius: 6px; font-size: 12px; color: #555; cursor: pointer; border: 1px solid transparent;
+            position: relative;
+        }
+        .model-selector:hover { background: #f0f0f0; border-color: #ddd; }
+        
+        .model-dropdown {
+            position: absolute; bottom: 100%; left: 0; background: white;
+            border: 1px solid #e5e5e5; border-radius: 12px; box-shadow: 0 4px 20px rgba(0,0,0,0.1);
+            width: 260px; display: none; flex-direction: column; padding: 8px; margin-bottom: 8px; z-index: 100;
+        }
+        .model-dropdown.show { display: flex; }
+        
+        .model-option { padding: 10px; display: flex; align-items: center; gap: 10px; cursor: pointer; border-radius: 6px; font-size: 13px; }
+        .model-option:hover { background: #f5f5f5; }
+        .model-option.active { background: #e8eaf6; }
+        .model-icon { width: 20px; height: 20px; display: flex; align-items: center; justify-content: center; font-size: 13px; }
+
+        .btn-minimal {
+            padding: 8px 16px; border: 1px solid #e5e5e5; background: white; border-radius: 6px;
+            font-size: 13px; font-weight: 500; cursor: pointer; transition: all 0.2s;
+        }
+        .btn-minimal:hover { border-color: #ccc; }
+        .btn-minimal.danger { color: #d32f2f; border-color: #ffcdd2; }
+        .btn-minimal.danger:hover { background: #fff5f5; }
+
+        /* --- Chat Area --- */
+        .chat-area {
+            flex: 1;
+            overflow-y: auto;
+            padding: 40px 24px 250px; /* Large padding ensures no overlap with floating input */
+            display: flex; flex-direction: column; gap: 32px;
+            max-width: 800px; margin: 0 auto; width: 100%;
+        }
+
+        .date-divider {
+            text-align: center; font-size: 11px; color: #999; font-weight: 600;
+            text-transform: uppercase; margin: 20px 0; position: relative;
+        }
+        .date-divider::before {
+            content: ''; position: absolute; top: 50%; left: 0; right: 0; height: 1px; background: #eee; z-index: -1;
+        }
+        .date-divider span { background: var(--bg-color); padding: 0 12px; }
+
+        .message { display: flex; flex-direction: column; gap: 6px; padding: 0 24px; }
+        .message.user { align-items: flex-end; }
+        .message.assistant { align-items: flex-start; }
+
+        .message-meta { font-size: 12px; color: var(--text-secondary); display: flex; gap: 6px; align-items: center; }
+
+        .message-bubble { 
+            max-width: 85%; font-size: 15px; line-height: 1.6;
+        }
+
+        .message.user .message-bubble {
+            background: var(--user-bubble); padding: 12px 16px; border-radius: 12px 12px 0 12px;
+        }
+
+        /* Markdown Styles for Assistant */
+        .message.assistant .message-bubble { background: transparent; padding: 0; width: 100%; }
+        .message.assistant p { margin-bottom: 12px; }
+        .message.assistant pre { background: #2d2d2d; color: #eee; padding: 12px; border-radius: 8px; overflow-x: auto; margin: 10px 0; }
+        .message.assistant code { background: #f0f0f0; padding: 2px 4px; border-radius: 4px; font-family: monospace; font-size: 0.9em; }
+        .message.assistant pre code { background: transparent; padding: 0; color: inherit; }
+        .message.assistant ul, .message.assistant ol { margin-left: 20px; margin-bottom: 12px; }
+        .message.assistant h1, .message.assistant h2, .message.assistant h3 { margin-top: 16px; margin-bottom: 8px; font-size: 1.1em; }
+
+        /* --- Input Area --- */
+        .input-wrapper {
+            position: fixed; bottom: 30px; left: 50%; transform: translateX(-50%);
+            width: 94%; max-width: 700px; z-index: 20;
+        }
+
+        .input-card {
+            background: white; border-radius: 20px; box-shadow: var(--input-shadow);
+            border: 1px solid rgba(0,0,0,0.05); padding: 16px; display: flex; flex-direction: column; gap: 12px;
+        }
+
+        .file-zone { display: flex; flex-wrap: wrap; gap: 8px; }
+        .file-pill {
+            background: #e3f2fd; color: #1565c0; padding: 6px 12px; border-radius: 20px;
+            font-size: 12px; font-weight: 500; display: flex; align-items: center; gap: 6px;
+        }
+        .file-remove { cursor: pointer; opacity: 0.6; } .file-remove:hover { opacity: 1; }
+
+        textarea { border: none; resize: none; font-family: inherit; font-size: 15px; outline: none; width: 100%; max-height: 200px; padding: 0; margin: 8px 0; }
+
+        .input-footer {
+            display: flex; justify-content: space-between; align-items: center; padding-top: 8px; border-top: 1px solid #f5f5f5;
+        }
+        .controls-left {
+            display: flex; align-items: center; gap: 8px;
+        }
+        .pill-btn {
+            display: flex; align-items: center; gap: 6px; padding: 6px 10px; background: #f8f8f8;
+            border-radius: 6px; font-size: 12px; color: #555; cursor: pointer; border: 1px solid transparent;
+        }
+        .pill-btn:hover { background: #f0f0f0; border-color: #ddd; }
+
+        .send-btn {
+            background: black; color: white; border: none; padding: 8px 16px; border-radius: 8px;
+            font-size: 13px; font-weight: 600; cursor: pointer; display: flex; align-items: center; gap: 6px;
+        }
+        .send-btn:disabled { opacity: 0.5; }
+
+        /* --- Modals --- */
+        .modal { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); align-items: center; justify-content: center; z-index: 1000; backdrop-filter: blur(2px); }
+        .modal.show { display: flex; }
+        .modal-content { background: white; padding: 24px; border-radius: 16px; width: 90%; max-width: 400px; text-align: center; }
+
+        .typing-dot { width: 6px; height: 6px; background: #ccc; border-radius: 50%; animation: bounce 1.4s infinite ease-in-out; }
+        .typing-dot:nth-child(1) { animation-delay: -0.32s; }
+        .typing-dot:nth-child(2) { animation-delay: -0.16s; }
+        @keyframes bounce { 0%, 80%, 100% { transform: scale(0); } 40% { transform: scale(1); } }
+    </style>
+</head>
+<body>
+    <div class="main-layout">
+        <!-- Sidebar -->
+        <div class="sidebar" id="sidebar">
+            <div class="sidebar-header">
+                <button class="new-chat-btn" onclick="createNewConversation()">+ New Conversation</button>
+                </div>
+            <div class="sidebar-search">
+                <input type="text" class="search-input" id="searchInput" placeholder="Search conversations..." oninput="filterConversations()">
+                </div>
+            <div class="conversations-list" id="conversationsList">
+                <!-- Conversations will be dynamically loaded here -->
+            </div>
+        </div>
+
+        <!-- Main Content -->
+        <div class="content-wrapper">
+            <div class="header">
+                <div class="header-left">
+                    <button class="sidebar-toggle" onclick="toggleSidebar()">☰</button>
+                    <span style="font-weight: 600; font-size: 15px;">Cohort AI</span>
+                    <div class="storage-status" id="storageStatus">
+                        <span class="status-dot"></span>
+                        <span id="storageStatusText">Checking...</span>
+            </div>
+        </div>
+        <div class="header-actions">
+            <button class="btn-minimal danger" onclick="showShutdownModal()">⏻ Shutdown</button>
+                    <button class="btn-minimal" onclick="clearChat()">Clear</button>
+        </div>
+    </div>
+
+    <div class="chat-area" id="chatContainer">
+                <!-- Messages will be dynamically loaded here -->
+            </div>
+        </div>
+    </div>
+
+    <div class="input-wrapper">
+        <div class="input-card">
+            <div class="file-zone" id="fileZone"></div>
+            <textarea id="userInput" placeholder="Ask a question..." rows="1" oninput="autoResize(this)" onkeydown="handleKeyDown(event)"></textarea>
+            <div class="input-footer">
+                <div class="controls-left">
+                    <div class="model-selector" onclick="toggleModelDropdown()">
+                        <span class="model-icon" id="currentModelIcon">📚</span>
+                        <span id="currentModelName">Parser</span>
+                        <div class="model-dropdown" id="modelDropdown">
+                            <div class="model-option active" onclick="selectModel('parser', this); event.stopPropagation();">
+                                <span class="model-icon">📚</span>
+                                <div><div style="font-weight:600">Document Parser</div><div style="font-size:11px;color:#999">llama-3.2</div></div>
+                            </div>
+                            <div class="model-option" onclick="selectModel('search', this); event.stopPropagation();">
+                                <span class="model-icon">🔍</span>
+                                <div><div style="font-weight:600">Search</div><div style="font-size:11px;color:#999">gemma-2</div></div>
+                            </div>
+                            <div class="model-option" onclick="selectModel('reasoning', this); event.stopPropagation();">
+                                <span class="model-icon">🧠</span>
+                                <div><div style="font-weight:600">Reasoning</div><div style="font-size:11px;color:#999">phi-3</div></div>
+                            </div>
+                            <div class="model-option" onclick="selectModel('writing', this); event.stopPropagation();">
+                                <span class="model-icon">✍️</span>
+                                <div><div style="font-weight:600">Writing</div><div style="font-size:11px;color:#999">mistral</div></div>
+                            </div>
+                            <div class="model-option" onclick="selectModel('coding', this); event.stopPropagation();">
+                                <span class="model-icon">💻</span>
+                                <div><div style="font-weight:600">Coding</div><div style="font-size:11px;color:#999">qwen</div></div>
+                            </div>
+                        </div>
+                    </div>
+                    <button class="pill-btn" onclick="document.getElementById('fileInput').click()">
+                        📎 Attach
+                        <input type="file" id="fileInput" hidden accept=".pdf,.txt,.md,.json" onchange="handleFileUpload(this)">
+                    </button>
+                </div>
+                <button class="send-btn" id="sendBtn" onclick="sendMessage()">Send ⏎</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="modal" id="shutdownModal">
+        <div class="modal-content">
+            <h3>🛑 Shutdown?</h3>
+            <p style="color:#666;margin:12px 0 24px;">Stop server and eject drive?</p>
+            <button class="btn-minimal" onclick="hideShutdownModal()">Cancel</button>
+            <button class="btn-minimal danger" style="background:#d32f2f;color:white;border:none;" onclick="confirmShutdown()">Confirm</button>
+        </div>
+    </div>
+
+    <script>
+        // Initialize managers
+        const rag = new RagEngine();
+        const storage = new FileStorage();
+        const conversationManager = new ConversationManager(storage);
+        const contextEngine = new ContextEngine(storage);
+        
+        let currentModel = 'parser';
+        const modelDisplayNames = {
+            'parser': { name: 'Parser', shortName: 'Parser', sub: 'llama-3.2', icon: '📚' },
+            'search': { name: 'Search', shortName: 'Search', sub: 'gemma-2', icon: '🔍' },
+            'reasoning': { name: 'Reasoning', shortName: 'Reasoning', sub: 'phi-3', icon: '🧠' },
+            'writing': { name: 'Writing', shortName: 'Writing', sub: 'mistral', icon: '✍️' },
+            'coding': { name: 'Coding', shortName: 'Coding', sub: 'qwen', icon: '💻' }
+        };
+
+        // Initialize on page load
+        window.addEventListener('DOMContentLoaded', async () => {
+            await conversationManager.initialize();
+            conversationManager.addListener(onConversationUpdate);
+            renderConversationsList();
+            loadActiveConversation();
+            updateStorageStatus();
+        });
+        
+        // Update storage status indicator
+        function updateStorageStatus() {
+            const status = storage.getStatus();
+            const statusEl = document.getElementById('storageStatus');
+            const statusText = document.getElementById('storageStatusText');
+            
+            if (status.usbAvailable) {
+                statusEl.classList.add('connected');
+                statusText.textContent = 'USB Storage';
+            } else {
+                statusEl.classList.remove('connected');
+                statusText.textContent = 'Local Only';
+            }
+        }
+
+        // --- Conversation Management ---
+        function onConversationUpdate(state) {
+            renderConversationsList();
+        }
+
+        async function createNewConversation() {
+            await conversationManager.createNewConversation(currentModel);
+            clearChatArea();
+        }
+
+        async function switchToConversation(conversationId) {
+            await conversationManager.switchConversation(conversationId);
+            loadActiveConversation();
+        }
+
+        async function deleteConversationById(conversationId, event) {
+            event.stopPropagation();
+            if (confirm('Delete this conversation?')) {
+                await conversationManager.deleteConversation(conversationId);
+            }
+        }
+
+        function loadActiveConversation() {
+            const conv = conversationManager.getActiveConversation();
+            if (!conv) return;
+
+            clearChatArea();
+            
+            // Load messages
+            if (conv.messages && conv.messages.length > 0) {
+                conv.messages.forEach(msg => {
+                    addMessageToDOM(msg.content, msg.role);
+                });
+            }
+        }
+
+        function clearChatArea() {
+            document.getElementById('chatContainer').innerHTML = '';
+        }
+
+        function clearChat() {
+            if (confirm('Clear current conversation?')) {
+                clearChatArea();
+                createNewConversation();
+            }
+        }
+
+        // --- Sidebar Functions ---
+        function toggleSidebar() {
+            document.getElementById('sidebar').classList.toggle('collapsed');
+        }
+
+        function renderConversationsList() {
+            const list = document.getElementById('conversationsList');
+            const conversations = conversationManager.getConversations();
+            const activeConv = conversationManager.getActiveConversation();
+            
+            if (conversations.length === 0) {
+                list.innerHTML = '<div style="padding: 20px; text-align: center; color: #999; font-size: 13px;">No conversations yet</div>';
+                return;
+            }
+
+            // Group by date
+            const today = new Date();
+            today.setHours(0, 0, 0, 0);
+            const yesterday = new Date(today);
+            yesterday.setDate(yesterday.getDate() - 1);
+            const lastWeek = new Date(today);
+            lastWeek.setDate(lastWeek.getDate() - 7);
+
+            const groups = {
+                today: [],
+                yesterday: [],
+                lastWeek: [],
+                older: []
+            };
+
+            conversations.forEach(conv => {
+                const convDate = new Date(conv.updated_at);
+                convDate.setHours(0, 0, 0, 0);
+                
+                if (convDate.getTime() === today.getTime()) {
+                    groups.today.push(conv);
+                } else if (convDate.getTime() === yesterday.getTime()) {
+                    groups.yesterday.push(conv);
+                } else if (convDate > lastWeek) {
+                    groups.lastWeek.push(conv);
+                } else {
+                    groups.older.push(conv);
+                }
+            });
+
+            let html = '';
+            
+            if (groups.today.length > 0) {
+                html += '<div class="date-group">Today</div>';
+                html += groups.today.map(c => renderConversationItem(c, activeConv)).join('');
+            }
+            if (groups.yesterday.length > 0) {
+                html += '<div class="date-group">Yesterday</div>';
+                html += groups.yesterday.map(c => renderConversationItem(c, activeConv)).join('');
+            }
+            if (groups.lastWeek.length > 0) {
+                html += '<div class="date-group">Last 7 Days</div>';
+                html += groups.lastWeek.map(c => renderConversationItem(c, activeConv)).join('');
+            }
+            if (groups.older.length > 0) {
+                html += '<div class="date-group">Older</div>';
+                html += groups.older.map(c => renderConversationItem(c, activeConv)).join('');
+            }
+
+            list.innerHTML = html;
+        }
+
+        function renderConversationItem(conv, activeConv) {
+            const isActive = activeConv && conv.id === activeConv.id;
+            const icon = modelDisplayNames[conv.model]?.icon || '💬';
+            
+            return `
+                <div class="conversation-item ${isActive ? 'active' : ''}" onclick="switchToConversation('${conv.id}')">
+                    <div class="conversation-title">${icon} ${conv.title}</div>
+                    <div class="conversation-meta">
+                        <span>${conv.messageCount || 0} messages</span>
+                        <div class="conversation-actions">
+                            <button class="action-btn" onclick="deleteConversationById('${conv.id}', event)" title="Delete">🗑️</button>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        function filterConversations() {
+            const query = document.getElementById('searchInput').value;
+            const filtered = conversationManager.searchConversations(query);
+            const activeConv = conversationManager.getActiveConversation();
+            
+            const list = document.getElementById('conversationsList');
+            if (filtered.length === 0) {
+                list.innerHTML = '<div style="padding: 20px; text-align: center; color: #999; font-size: 13px;">No results found</div>';
+                return;
+            }
+
+            const html = filtered.map(c => renderConversationItem(c, activeConv)).join('');
+            list.innerHTML = html;
+        }
+
+        // --- File Upload ---
+        async function handleFileUpload(input) {
+            const file = input.files[0];
+            if (!file) return;
+            const zone = document.getElementById('fileZone');
+            const pill = document.createElement('div');
+            pill.className = 'file-pill'; 
+            pill.innerHTML = `<span>⏳ ${file.name}</span>`;
+            zone.appendChild(pill);
+            try {
+                await rag.ingest(file);
+                pill.innerHTML = `<span>📄 ${file.name}</span> <span class="file-remove" onclick="removeFile(this)">×</span>`;
+            } catch (err) { 
+                pill.remove(); 
+                alert(err.message); 
+            }
+            input.value = '';
+        }
+
+        function removeFile(el) { 
+            el.parentElement.remove(); 
+            rag.clear(); 
+        }
+
+        // --- Core Chat with Streaming and Context Injection ---
+        async function sendMessage() {
+            const input = document.getElementById('userInput');
+            const text = input.value.trim();
+            if (!text) return;
+
+            // #region agent log
+            fetch('http://127.0.0.1:7242/ingest/80f6b61c-bbbe-4817-97f9-6a3ac019441c',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'index.html:654',message:'sendMessage called',data:{text:text,currentModel:currentModel},timestamp:Date.now(),sessionId:'debug-session',hypothesisId:'G,I'})}).catch(()=>{});
+            // #endregion
+
+            // Save user message
+            await conversationManager.addMessage('user', text);
+            addMessageToDOM(text, 'user');
+            input.value = ''; 
+            input.style.height = 'auto';
+
+            // Placeholder for AI response
+            const aiMsgDiv = addMessageToDOM('', 'assistant');
+            const aiBubble = aiMsgDiv.querySelector('.message-bubble');
+            aiBubble.innerHTML = '<div style="display:flex;gap:4px;"><div class="typing-dot"></div><div class="typing-dot"></div><div class="typing-dot"></div></div>'; 
+
+            try {
+                let finalPrompt = text;
+                const activeFiles = document.getElementById('fileZone').children.length;
+                const activeConv = conversationManager.getActiveConversation();
+                
+                // Inject context from past conversations
+                if (contextEngine.isContextEnabled()) {
+                    finalPrompt = await contextEngine.buildFullPrompt(text, activeConv, 5);
+                }
+                
+                // RAG Lookup (if files attached)
+                if (activeFiles > 0) {
+                    const context = rag.retrieve(text, 5);
+                    if (context.length > 0) {
+                        const contextText = context.map(c => c.text).join("\n---\n");
+                        finalPrompt = `SYSTEM: Use the context below to answer. If unknown, say so.\n\nCONTEXT:\n${contextText}\n\n${finalPrompt}`;
+                    }
+                }
+
+                // #region agent log
+                fetch('http://127.0.0.1:7242/ingest/80f6b61c-bbbe-4817-97f9-6a3ac019441c',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'index.html:687',message:'About to call Ollama API',data:{model:currentModel,promptLength:finalPrompt.length,url:'http://localhost:11434/api/generate'},timestamp:Date.now(),sessionId:'debug-session',hypothesisId:'H,J'})}).catch(()=>{});
+                // #endregion
+
+                // Streaming API Call
+                const response = await fetch('http://localhost:11434/api/generate', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ model: currentModel, prompt: finalPrompt, stream: true })
+                });
+
+                // #region agent log
+                fetch('http://127.0.0.1:7242/ingest/80f6b61c-bbbe-4817-97f9-6a3ac019441c',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'index.html:696',message:'Ollama API response received',data:{ok:response.ok,status:response.status,statusText:response.statusText},timestamp:Date.now(),sessionId:'debug-session',hypothesisId:'H,J'})}).catch(()=>{});
+                // #endregion
+
+                if (!response.ok) {
+                    const errorText = await response.text();
+                    throw new Error(`Ollama API error: ${response.status} - ${errorText}`);
+                }
+
+                const reader = response.body.getReader();
+                const decoder = new TextDecoder();
+                aiBubble.innerHTML = ''; // Clear loading dot
+                let fullText = '';
+                let chunkCount = 0;
+
+                // #region agent log
+                fetch('http://127.0.0.1:7242/ingest/80f6b61c-bbbe-4817-97f9-6a3ac019441c',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'index.html:710',message:'Starting to read stream',data:{},timestamp:Date.now(),sessionId:'debug-session',hypothesisId:'K'})}).catch(()=>{});
+                // #endregion
+
+                while (true) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
+                    
+                    chunkCount++;
+                    const chunk = decoder.decode(value, { stream: true });
+                    const lines = chunk.split('\n');
+                    
+                    // #region agent log
+                    if (chunkCount <= 3) {
+                        fetch('http://127.0.0.1:7242/ingest/80f6b61c-bbbe-4817-97f9-6a3ac019441c',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'index.html:722',message:'Stream chunk received',data:{chunkNumber:chunkCount,chunkLength:chunk.length,chunkPreview:chunk.substring(0,200),linesCount:lines.length},timestamp:Date.now(),sessionId:'debug-session',hypothesisId:'K'})}).catch(()=>{});
+                    }
+                    // #endregion
+                    
+                    for (const line of lines) {
+                        if (!line.trim()) continue;
+                        try {
+                            const json = JSON.parse(line);
+                            if (json.response) {
+                                fullText += json.response;
+                                aiBubble.innerHTML = marked.parse(fullText);
+                                
+                                const container = document.getElementById('chatContainer');
+                                container.scrollTop = container.scrollHeight;
+                            }
+                        } catch (e) { 
+                            console.error("JSON parse error", e); 
+                        }
+                    }
+                }
+
+                // #region agent log
+                fetch('http://127.0.0.1:7242/ingest/80f6b61c-bbbe-4817-97f9-6a3ac019441c',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'index.html:745',message:'Stream completed',data:{totalChunks:chunkCount,fullTextLength:fullText.length,fullTextPreview:fullText.substring(0,200)},timestamp:Date.now(),sessionId:'debug-session',hypothesisId:'K'})}).catch(()=>{});
+                // #endregion
+
+                // Save assistant message
+                await conversationManager.addMessage('assistant', fullText);
+
+                // Generate title after 2nd message (1 user + 1 assistant)
+                const conv = conversationManager.getActiveConversation();
+                if (conv && conv.messages.length === 2 && conv.title === 'New Conversation') {
+                    await conversationManager.generateTitle(currentModel);
+                }
+
+                if (activeFiles > 0) {
+                    aiBubble.innerHTML += `<div style="font-size:11px;color:#999;margin-top:10px;">🔎 Checked ${rag.chunks.length} segments</div>`;
+                }
+
+            } catch (err) {
+                // #region agent log
+                fetch('http://127.0.0.1:7242/ingest/80f6b61c-bbbe-4817-97f9-6a3ac019441c',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'index.html:765',message:'sendMessage error',data:{error:err.message,stack:err.stack},timestamp:Date.now(),sessionId:'debug-session',hypothesisId:'H'})}).catch(()=>{});
+                // #endregion
+                aiBubble.innerHTML = `❌ Error: ${err.message}`;
+            }
+        }
+
+        // --- Model Selection ---
+        function toggleModelDropdown() {
+            document.getElementById('modelDropdown').classList.toggle('show');
+        }
+
+        async function selectModel(model, el) {
+            currentModel = model;
+            const info = modelDisplayNames[model];
+            document.getElementById('currentModelName').textContent = info.shortName;
+            document.getElementById('currentModelIcon').textContent = info.icon;
+            document.querySelectorAll('.model-option').forEach(e => e.classList.remove('active'));
+            el.classList.add('active');
+            
+            // Update active conversation's model
+            await conversationManager.changeModel(model);
+            
+            document.getElementById('modelDropdown').classList.remove('show');
+        }
+
+        // --- UI Utils ---
+        function autoResize(el) { 
+            el.style.height = 'auto'; 
+            el.style.height = Math.min(el.scrollHeight, 200) + 'px'; 
+        }
+        
+        function handleKeyDown(e) { 
+            if(e.key === 'Enter' && !e.shiftKey) { 
+                e.preventDefault(); 
+                sendMessage(); 
+            } 
+        }
+        
+        function addMessageToDOM(text, role) {
+            const container = document.getElementById('chatContainer');
+            const div = document.createElement('div');
+            div.className = `message ${role}`;
+            const content = role === 'user' ? text : marked.parse(text); 
+            div.innerHTML = `<div class="message-meta"><strong>${role==='user'?'You':'AI'}</strong></div><div class="message-bubble">${content}</div>`;
+            container.appendChild(div);
+            container.scrollTop = container.scrollHeight;
+            return div;
+        }
+        
+        function showShutdownModal() { 
+            document.getElementById('shutdownModal').classList.add('show'); 
+        }
+        
+        function hideShutdownModal() { 
+            document.getElementById('shutdownModal').classList.remove('show'); 
+        }
+        
+        async function confirmShutdown() {
+            hideShutdownModal();
+            
+            // Stop storage server first
+            try {
+                await fetch('http://localhost:11435/shutdown', { method: 'POST' });
+                console.log('✅ Storage server stopped');
+            } catch (err) {
+                console.warn('⚠️ Storage server stop failed:', err);
+            }
+            
+            // Stop Ollama
+            try {
+                await fetch('http://localhost:11434/api/shutdown', { method: 'POST' });
+                console.log('✅ Ollama stopped');
+            } catch (err) {
+                console.warn('⚠️ Ollama stop failed:', err);
+            }
+            
+            // Wait a moment for processes to terminate
+            await new Promise(resolve => setTimeout(resolve, 1500));
+            
+            alert("All servers stopped. Safe to eject USB drive now!");
+        }
+        
+        // Close dropdowns when clicking outside
+        document.addEventListener('click', e => {
+            if(!e.target.closest('.model-selector')) {
+                document.getElementById('modelDropdown').classList.remove('show');
+            }
+        });
+    </script>
+</body>
+</html>
